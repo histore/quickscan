@@ -29,7 +29,7 @@ public partial class MainWindow : Window
 
     private async Task<string?> PickFolderAsync()
     {
-        string title = "Select Drive or Folder to Scan";
+        var title = string.Empty;
         if (Avalonia.Application.Current is { } app && app.TryGetResource("Dialog.Picker.Title", null, out var val) && val is string str)
         {
             title = str;

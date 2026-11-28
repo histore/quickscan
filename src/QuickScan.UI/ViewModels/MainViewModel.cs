@@ -385,7 +385,8 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             CurrentScanningPath = progress.CurrentPath;
             var foldersLabel = _localizationService.GetString("Label.Folders").ToLowerInvariant();
             var filesLabel = _localizationService.GetString("Label.Files").ToLowerInvariant();
-            StatusText = $"{_localizationService.GetString("Status.Scanning")} {progress.FoldersScanned:N0} {foldersLabel}, {progress.FilesScanned:N0} {filesLabel} ({ByteSizeFormatter.Format(progress.BytesScanned)})";
+            var scanningLabel = _localizationService.GetString("Status.Scanning").TrimEnd();
+            StatusText = $"{scanningLabel} {progress.FoldersScanned:N0} {foldersLabel}, {progress.FilesScanned:N0} {filesLabel} ({ByteSizeFormatter.Format(progress.BytesScanned)})";
         });
     }
 

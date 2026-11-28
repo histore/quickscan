@@ -8,7 +8,7 @@
         x:Class="QuickScan.UI.Views.MainWindow"
         x:DataType="vm:MainViewModel"
         Icon="/Assets/avalonia-logo.ico"
-        Title="QuickScan"
+        Title="{DynamicResource App.Title}"
         Width="1050" Height="720"
         MinWidth="850" MinHeight="600"
         WindowStartupLocation="CenterScreen">
@@ -35,8 +35,9 @@
         <Border Grid.Row="0" Background="#181825" BorderBrush="#313244" BorderThickness="0,0,0,1" Padding="12,8">
             <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto,Auto">
                 <!-- App Brand / Logo -->
-                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
-                    <TextBlock Text="🚀 QuickScan" FontWeight="Bold" FontSize="18" Foreground="#89b4fa" VerticalAlignment="Center"/>
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="0,0,16,0">
+                    <TextBlock Text="🚀" FontSize="18" VerticalAlignment="Center"/>
+                    <TextBlock Text="{DynamicResource App.Title}" FontWeight="Bold" FontSize="18" Foreground="#89b4fa" VerticalAlignment="Center"/>
                 </StackPanel>
 
                 <!-- Sidebar Toggle (F9) -->
@@ -468,7 +469,7 @@
                         </StackPanel>
                         <TextBlock Text="{DynamicResource Dialog.About.Author}" FontSize="13" Foreground="#a6adc8" />
                         <TextBlock Text="{DynamicResource Dialog.About.License}" FontSize="13" Foreground="#a6adc8" />
-                        <TextBlock Text="Repository: github.com/histore/quickscan" FontSize="13" Foreground="#89b4fa" />
+                        <TextBlock Text="{DynamicResource Dialog.About.Repository}" FontSize="13" Foreground="#89b4fa" />
                     </StackPanel>
 
                     <Button Command="{Binding ToggleAboutDialogCommand}"
