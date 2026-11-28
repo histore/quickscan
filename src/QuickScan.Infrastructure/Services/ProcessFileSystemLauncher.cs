@@ -13,69 +13,147 @@ public sealed class ProcessFileSystemLauncher : IFileSystemLauncher
     /// <inheritdoc/>
     public void OpenInFileManager(string path)
     {
-        if (string.IsNullOrWhiteSpace(path))
+        if (!TryNormalizePath(path, out var fullPath))
+        {
+            return;
+        }
+
+        var isFile = File.Exists(fullPath);
+        var isDirectory = !isFile && Directory.Exists(fullPath);
+        if (!isFile && !isDirectory)
+        {
+            return;
+        }
+
+        var startInfo = BuildOpenInFileManagerStartInfo(
+            fullPath,
+            isFile,
+            OperatingSystem.IsWindows(),
+            OperatingSystem.IsMacOS(),
+            OperatingSystem.IsLinux());
+
+        if (startInfo is null)
         {
             return;
         }
 
         try
         {
-            if (OperatingSystem.IsWindows())
-            {
-                if (File.Exists(path))
-                {
-                    // Select file in Explorer
-                    var safePath = path.Replace("\"", "\\\"");
-                    Process.Start(new ProcessStartInfo
-                    {
-                        FileName = "explorer.exe",
-                        Arguments = $"/select,\"{safePath}\"",
-                        UseShellExecute = true
-                    });
-                }
-                else if (Directory.Exists(path))
-                {
-                    Process.Start(new ProcessStartInfo
-                    {
-                        FileName = path,
-                        UseShellExecute = true
-                    });
-                }
-            }
-            else if (OperatingSystem.IsMacOS())
-            {
-                Process.Start(new ProcessStartInfo("open") { ArgumentList = { path }, UseShellExecute = false });
-            }
-            else if (OperatingSystem.IsLinux())
-            {
-                Process.Start(new ProcessStartInfo("xdg-open") { ArgumentList = { path }, UseShellExecute = false });
-            }
+            Process.Start(startInfo);
         }
-        catch
+        catch (Exception ex)
         {
-            // Silently handle if system fails to spawn process
+            Trace.WriteLine($"Failed to open path in file manager: {ex.Message}");
         }
     }
 
     /// <inheritdoc/>
     public void OpenFile(string filePath)
     {
-        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+        if (!TryNormalizePath(filePath, out var fullPath) || !File.Exists(fullPath))
         {
             return;
         }
 
+        var startInfo = BuildOpenFileStartInfo(fullPath);
         try
         {
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = filePath,
-                UseShellExecute = true
-            });
+            Process.Start(startInfo);
         }
-        catch
+        catch (Exception ex)
         {
-            // Silently handle if opening fails
+            Trace.WriteLine($"Failed to open file: {ex.Message}");
+        }
+    }
+
+    internal static ProcessStartInfo? BuildOpenInFileManagerStartInfo(
+        string fullPath,
+        bool isFile,
+        bool isWindows,
+        bool isMacOS,
+        bool isLinux)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath))
+        {
+            return null;
+        }
+
+        if (isWindows)
+        {
+            var info = new ProcessStartInfo("explorer.exe")
+            {
+                UseShellExecute = false
+            };
+
+            if (isFile)
+            {
+                // Passing /select, and the path as discrete arguments prevents shell/argument injection.
+                info.ArgumentList.Add("/select,");
+                info.ArgumentList.Add(fullPath);
+            }
+            else
+            {
+                info.ArgumentList.Add(fullPath);
+            }
+
+            return info;
+        }
+
+        if (isMacOS)
+        {
+            var info = new ProcessStartInfo("open")
+            {
+                UseShellExecute = false
+            };
+
+            if (isFile)
+            {
+                info.ArgumentList.Add("-R");
+            }
+
+            info.ArgumentList.Add(fullPath);
+            return info;
+        }
+
+        if (isLinux)
+        {
+            var target = isFile ? (Path.GetDirectoryName(fullPath) ?? fullPath) : fullPath;
+            var info = new ProcessStartInfo("xdg-open")
+            {
+                UseShellExecute = false
+            };
+            info.ArgumentList.Add(target);
+            return info;
+        }
+
+        return null;
+    }
+
+    internal static ProcessStartInfo BuildOpenFileStartInfo(string fullPath)
+    {
+        return new ProcessStartInfo
+        {
+            FileName = fullPath,
+            UseShellExecute = true
+        };
+    }
+
+    private static bool TryNormalizePath(string path, out string fullPath)
+    {
+        fullPath = string.Empty;
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        try
+        {
+            fullPath = Path.GetFullPath(path.Trim());
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
         }
     }
 }
