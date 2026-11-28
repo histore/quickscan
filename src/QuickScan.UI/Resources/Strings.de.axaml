@@ -13,7 +13,7 @@
     <x:String x:Key="Header.Percentage">% Anteil</x:String>
     <x:String x:Key="Header.Items">Elemente</x:String>
     <x:String x:Key="Status.Ready">Bereit</x:String>
-    <x:String x:Key="Status.Scanning">Scan läuft: </x:String>
+    <x:String x:Key="Status.Scanning">Scan läuft:</x:String>
     <x:String x:Key="Status.EmptyFolder">Ordner ist leer.</x:String>
     <x:String x:Key="Status.SelectToStart">Wählen Sie ein Laufwerk oder einen Ordner im Dateibaum, um den Scan zu starten.</x:String>
     <x:String x:Key="Dialog.About.Title">Über QuickScan</x:String>
@@ -21,6 +21,7 @@
     <x:String x:Key="Dialog.About.Author">Autor: Heino Stömmer</x:String>
     <x:String x:Key="Dialog.About.Version">Version</x:String>
     <x:String x:Key="Dialog.About.License">Lizenz: Apache License 2.0</x:String>
+    <x:String x:Key="Dialog.About.Repository">Repository: github.com/histore/quickscan</x:String>
     <x:String x:Key="Dialog.About.Close">Schließen</x:String>
     <x:String x:Key="Dialog.Picker.Title">Laufwerk oder Ordner zum Scannen auswählen</x:String>
     <x:String x:Key="Tooltip.GoUp">Übergeordneter Ordner (Alt+Nach oben)</x:String>

@@ -3,6 +3,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using QuickScan.Application.Contracts;
+using QuickScan.Domain.Common;
 using QuickScan.Domain.Models;
 
 namespace QuickScan.Application.Services;
@@ -15,6 +16,7 @@ public sealed class ScanService : IDisposable
     private readonly IScanEngine _scanEngine;
     private readonly IScanCache _scanCache;
     private CancellationTokenSource? _currentCts;
+    private bool _disposed;
     private readonly object _lock = new();
 
     /// <summary>
@@ -61,29 +63,25 @@ public sealed class ScanService : IDisposable
     /// </summary>
     public async Task StartScanAsync(string path, bool forceScan = false)
     {
-        if (string.IsNullOrWhiteSpace(path))
+        if (!PathNormalizer.TryNormalize(path, out var normalizedPath))
         {
             return;
         }
 
-        var trimmed = path.Trim();
-        if (trimmed.Length == 2 && trimmed[1] == ':')
-        {
-            trimmed += Path.DirectorySeparatorChar;
-        }
-
-        var normalizedPath = Path.GetFullPath(trimmed);
-        var root = Path.GetPathRoot(normalizedPath);
-        if (!string.Equals(normalizedPath, root, StringComparison.OrdinalIgnoreCase))
-        {
-            normalizedPath = normalizedPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        }
-
         if (!forceScan && _scanCache.TryGet(normalizedPath, out var cachedEntry) && cachedEntry is not null)
         {
-            CancelScan();
-            CurrentRoot = cachedEntry;
-            CurrentPath = normalizedPath;
+            lock (_lock)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                _currentCts?.Cancel();
+                CurrentRoot = cachedEntry;
+                CurrentPath = normalizedPath;
+            }
+
             ScanCompleted?.Invoke(cachedEntry);
             return;
         }
@@ -92,8 +90,13 @@ public sealed class ScanService : IDisposable
         CancellationToken token;
         lock (_lock)
         {
+            if (_disposed)
+            {
+                return;
+            }
+
+            // Cancel previous scan without disposing its CTS here; each scan's finally block owns disposal.
             _currentCts?.Cancel();
-            _currentCts?.Dispose();
             _currentCts = new CancellationTokenSource();
             cts = _currentCts;
             token = cts.Token;
@@ -193,9 +196,14 @@ public sealed class ScanService : IDisposable
     {
         lock (_lock)
         {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            // Cancel any active scan; its finally block owns disposing the CancellationTokenSource.
             _currentCts?.Cancel();
-            _currentCts?.Dispose();
-            _currentCts = null;
         }
     }
 }

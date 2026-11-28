@@ -3,8 +3,12 @@
 ##
 ## Get latest from `dotnet new gitignore`
 
-# dotenv files
+# dotenv & secret files
 .env
+.env.*
+*.key
+*.pem
+*.p12
 
 # User-specific files
 *.rsuser

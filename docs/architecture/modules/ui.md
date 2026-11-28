@@ -1,7 +1,7 @@
 # UI Module (`QuickScan.UI`)
 
 ## Purpose & Scope
-The **Presentation Layer** implements the Avalonia MVVM user interface, delivering an interactive and visually polished disk space analysis experience. It leverages `CommunityToolkit.Mvvm` for observable state binding, commands, and dependency injection, with 0% hardcoded strings to ensure full German and English bilingual localization.
+The **Presentation Layer** implements the Avalonia MVVM user interface, delivering an interactive and visually polished disk space analysis experience. It leverages `CommunityToolkit.Mvvm` for observable state binding, commands, and Dependency Injection, with 0% hardcoded user-facing strings to ensure full German and English bilingual localization.
 
 ---
 
@@ -13,7 +13,7 @@ QuickScan.UI/
 ├── Program.cs
 ├── ViewLocator.cs
 ├── Converters/
-├── Models/
+│   └── PercentageWidthConverter.cs
 ├── Resources/
 │   ├── Strings.de.axaml
 │   └── Strings.en.axaml
@@ -35,41 +35,21 @@ QuickScan.UI/
 
 ### 1. Composition Root ([`App.axaml.cs`](../../../src/QuickScan.UI/App.axaml.cs))
 Initializes dependency injection via `Microsoft.Extensions.DependencyInjection`:
-- Registers application services: `IScanEngine`, `IScanCache`, `IDriveService`, `IFileSystemLauncher`, `ILocalizationService`, `ScanService`.
-- Registers presentation models: [`MainViewModel`](../../../src/QuickScan.UI/ViewModels/MainViewModel.cs).
-- Resolves the root `MainWindow` with its data context upon startup.
+- Registers `IScanEngine`, `IScanCache`, `IDriveService`, `IDirectoryBrowser`, `IFileSystemLauncher`, `ILocalizationService`, `ScanService`, and `MainViewModel`.
+- Disposes the `ServiceProvider` cleanly on `IClassicDesktopStyleApplicationLifetime.Exit`.
 
 ### 2. ViewModels (`ViewModels/`)
-- **[`MainViewModel`](../../../src/QuickScan.UI/ViewModels/MainViewModel.cs)**:
-  Central state coordinator:
-  - Manages drive listings, selected target directory, and scan execution/cancellation.
-  - Maintains the collection of proportional [`BarItemViewModel`](../../../src/QuickScan.UI/ViewModels/BarItemViewModel.cs) items for the active directory.
-  - Coordinates folder navigation (`NavigateInto`, `NavigateUp`, path breadcrumbs).
-  - Handles dynamic sorting by size, name, count, or date.
-  - Binds live metrics from `ScanProgress` during scanning.
+- **[`MainViewModel`](../../../src/QuickScan.UI/ViewModels/MainViewModel.cs)** (`IDisposable`):
+  - Coordinates drives, explicit scan initiation, cancellation, upward navigation, sorting (`Name`, `Size`, `Items`), file details view, and tree selection synchronization.
+  - Uses `PathNormalizer` for canonical path checks and updates `BarItemViewModel` tooltips dynamically on language switch.
 - **[`BarItemViewModel`](../../../src/QuickScan.UI/ViewModels/BarItemViewModel.cs)**:
-  Represents an individual item in the visual distribution chart:
-  - Formatted byte size, item count, percentage of parent directory.
-  - Proportional bar width and distinct styling (directories vs. individual files).
+  - Represents an item in the proportional usage chart (`#89b4fa` for folders, `#a6e3a1` for files), exposing `TotalItemCount` (`FileCount + DirectoryCount`) and localized `TooltipDetails`.
 - **[`ExplorerNodeViewModel`](../../../src/QuickScan.UI/ViewModels/ExplorerNodeViewModel.cs)**:
-  Hierarchical node for the collapsible sidebar directory tree, populating child nodes on demand.
+  - Lazy-loads sidebar child directories via `IScanCache` and `IDirectoryBrowser` without direct filesystem calls.
 
 ### 3. Views (`Views/`)
-- **[`MainWindow.axaml`](../../../src/QuickScan.UI/Views/MainWindow.axaml)**:
-  Modern Avalonia declarative UI layout:
-  - Top toolbar: Quick drive selection buttons, folder browser button, sort criteria dropdown, language toggle button.
-  - Main workspace: Split view with collapsible directory navigation sidebar and responsive proportional bar chart list.
-  - Bottom status bar: Real-time scan statistics (current path, scanned directories/files, total bytes processed, execution time).
-  - Compiled bindings (`x:DataType`) for high performance and zero reflection overhead.
+- **[`MainWindow.axaml`](../../../src/QuickScan.UI/Views/MainWindow.axaml)** & **[`MainWindow.axaml.cs`](../../../src/QuickScan.UI/Views/MainWindow.axaml.cs)**:
+  - Compiled bindings (`x:DataType="vm:MainViewModel"`), keyboard shortcuts (`F9`, `Alt+Up`, `Enter`), safe observed async handlers (`FireAndForget`), and dynamic bilingual resources (`{DynamicResource ...}`).
 
 ### 4. Dynamic Localization ([`LocalizationService.cs`](../../../src/QuickScan.UI/Services/LocalizationService.cs))
-- Dynamic runtime language switching between German (`de`) and English (`en`).
-- Swaps the active XAML resource dictionary in `Application.Current.Resources.MergedDictionaries`.
-- All user-facing strings are bound via dynamic resource lookups (`{DynamicResource StringKey}`).
-
----
-
-## Architectural Invariants
-- **Compiled Bindings**: All XAML views enforce compiled bindings (`x:DataType="vm:MainViewModel"`).
-- **Decoupled ViewModels**: ViewModels contain no direct UI controls or platform-specific references.
-- **Thread Marshaling**: Background progress updates are dispatched cleanly to UI-bound observable properties.
+- Dynamically swaps `Strings.de.axaml` and `Strings.en.axaml` in `Application.Current.Resources.MergedDictionaries` at runtime.

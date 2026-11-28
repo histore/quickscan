@@ -22,6 +22,12 @@ public interface IScanCache
     void Set(FsEntry rootEntry);
 
     /// <summary>
+    /// Removes the specified path and any cached descendants under it.
+    /// </summary>
+    /// <param name="path">The root path to invalidate.</param>
+    void Invalidate(string path);
+
+    /// <summary>
     /// Clears all entries from the cache.
     /// </summary>
     void Clear();

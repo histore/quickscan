@@ -40,8 +40,11 @@ public sealed class MainViewModelTests
 
     private sealed class FakeFileSystemLauncher : IFileSystemLauncher
     {
-        public void OpenFile(string filePath) { }
-        public void OpenInFileManager(string folderPath) { }
+        public string? LastOpenedFile { get; private set; }
+        public string? LastOpenedInFileManager { get; private set; }
+
+        public void OpenFile(string filePath) => LastOpenedFile = filePath;
+        public void OpenInFileManager(string folderPath) => LastOpenedInFileManager = folderPath;
     }
 
     private sealed class FakeLocalizationService : ILocalizationService
@@ -387,10 +390,140 @@ public sealed class MainViewModelTests
         // Act
         var vm = new MainViewModel(scanService, driveService, launcher, cache, locService);
 
-        // Assert: Format must be v0.0.0 (e.g. v0.1.1)
+        // Assert: Format must be v0.0.0 matching assembly version
+        var asmVersion = typeof(MainViewModel).Assembly.GetName().Version;
+        var expected = asmVersion is not null
+            ? $"v{asmVersion.Major}.{asmVersion.Minor}.{Math.Max(0, asmVersion.Build)}"
+            : "v0.1.0";
+
         Assert.NotNull(vm.AppVersion);
         Assert.Matches(@"^v\d+\.\d+\.\d+$", vm.AppVersion);
-        Assert.Equal("v0.1.1", vm.AppVersion);
+        Assert.Equal(expected, vm.AppVersion);
+    }
+
+    [Fact]
+    public async Task SortCommand_TogglesOrderAndSortsByNameSizeAndItems()
+    {
+        // Arrange
+        var fakeEngine = new FakeScanEngine();
+        var cache = new InMemoryScanCache();
+        using var scanService = new ScanService(fakeEngine, cache);
+        var driveService = new FakeDriveService();
+        var launcher = new FakeFileSystemLauncher();
+        var locService = new FakeLocalizationService();
+        using var vm = new MainViewModel(scanService, driveService, launcher, cache, locService);
+
+        var dirAlpha = new FsEntry(@"C:\root\Alpha", "Alpha", 100, true, null, null, 10, 2);
+        var dirBeta = new FsEntry(@"C:\root\Beta", "Beta", 500, true, null, null, 2, 0);
+        var root = new FsEntry(@"C:\root", "root", 600, true, null, null, 12, 2, new[] { dirAlpha, dirBeta });
+        cache.Set(root);
+
+        await vm.StartScanAsync(@"C:\root");
+
+        // Default is Size Descending: Beta (500) before Alpha (100)
+        Assert.Equal("Beta", vm.BarItems[0].Name);
+
+        // Act 1: Toggle Size -> Ascending
+        vm.Sort("size");
+        Assert.Equal(SortOrder.Ascending, vm.CurrentSortOrder);
+        Assert.Equal("Alpha", vm.BarItems[0].Name);
+
+        // Act 2: Sort by Items Descending -> Alpha (12 items) before Beta (2 items)
+        vm.Sort("items");
+        Assert.Equal(SortBy.Items, vm.CurrentSortBy);
+        Assert.Equal(SortOrder.Descending, vm.CurrentSortOrder);
+        Assert.Equal("Alpha", vm.BarItems[0].Name);
+        Assert.Equal(12, vm.BarItems[0].TotalItemCount);
+
+        // Act 3: Sort by Name Descending -> Beta before Alpha
+        vm.Sort("name");
+        Assert.Equal(SortBy.Name, vm.CurrentSortBy);
+        Assert.Equal("Beta", vm.BarItems[0].Name);
+    }
+
+    [Fact]
+    public async Task GoUpAndRefreshCommands_NavigateAndForceRescan()
+    {
+        // Arrange
+        var fakeEngine = new FakeScanEngine();
+        var cache = new InMemoryScanCache();
+        using var scanService = new ScanService(fakeEngine, cache);
+        var driveService = new FakeDriveService();
+        var launcher = new FakeFileSystemLauncher();
+        var locService = new FakeLocalizationService();
+        using var vm = new MainViewModel(scanService, driveService, launcher, cache, locService);
+
+        await vm.StartScanAsync(@"C:\Parent\Child");
+        Assert.Equal(1, fakeEngine.ScanCount);
+        Assert.True(vm.CanGoUp);
+
+        // Act 1: Refresh forces a new scan bypassing cache
+        await vm.RefreshAsync();
+        Assert.Equal(2, fakeEngine.ScanCount);
+
+        // Act 2: GoUp navigates to parent directory
+        await vm.GoUpAsync();
+        Assert.Equal(@"C:\Parent", vm.CurrentPath);
+        Assert.Equal(3, fakeEngine.ScanCount);
+    }
+
+    [Fact]
+    public async Task ToggleAndLauncherCommands_UpdateStateAndInvokeLauncher()
+    {
+        // Arrange
+        var fakeEngine = new FakeScanEngine();
+        var cache = new InMemoryScanCache();
+        using var scanService = new ScanService(fakeEngine, cache);
+        var driveService = new FakeDriveService();
+        var launcher = new FakeFileSystemLauncher();
+        var locService = new FakeLocalizationService();
+        using var vm = new MainViewModel(scanService, driveService, launcher, cache, locService);
+
+        // Act & Assert: Sidebar and About toggles
+        Assert.True(vm.IsSidebarVisible);
+        vm.ToggleSidebar();
+        Assert.False(vm.IsSidebarVisible);
+
+        Assert.False(vm.IsAboutDialogOpen);
+        vm.ToggleAboutDialog();
+        Assert.True(vm.IsAboutDialogOpen);
+
+        // Act & Assert: OpenInExplorer & OpenCurrentFile
+        var fileEntry = new FsEntry(@"C:\test\doc.txt", "doc.txt", 128, false, null, null, 1, 0);
+        var barItem = new BarItemViewModel(fileEntry, 128, 128, locService);
+        await vm.NavigateToItemAsync(barItem);
+
+        vm.OpenCurrentFile();
+        Assert.Equal(@"C:\test\doc.txt", launcher.LastOpenedFile);
+
+        vm.OpenInExplorer(null);
+        Assert.Equal(@"C:\test\doc.txt", launcher.LastOpenedInFileManager);
+    }
+
+    [Fact]
+    public async Task SetLanguage_UpdatesBarItemTooltipsDynamically()
+    {
+        // Arrange
+        var fakeEngine = new FakeScanEngine();
+        var cache = new InMemoryScanCache();
+        using var scanService = new ScanService(fakeEngine, cache);
+        var driveService = new FakeDriveService();
+        var launcher = new FakeFileSystemLauncher();
+        var locService = new FakeLocalizationService();
+        using var vm = new MainViewModel(scanService, driveService, launcher, cache, locService);
+
+        var child = new FsEntry(@"C:\root\Sub", "Sub", 1024, true, null, null, 3, 1);
+        var root = new FsEntry(@"C:\root", "root", 1024, true, null, null, 3, 1, new[] { child });
+        cache.Set(root);
+        await vm.StartScanAsync(@"C:\root");
+
+        Assert.Contains("Folders", vm.BarItems[0].TooltipDetails);
+
+        // Act: Switch language to German
+        vm.SetLanguage("de");
+
+        // Assert
+        Assert.Contains("Ordner", vm.BarItems[0].TooltipDetails);
     }
 
     [Fact]

@@ -20,6 +20,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
 {
     private readonly ScanService _scanService;
     private readonly IDriveService _driveService;
+    private readonly IDirectoryBrowser _directoryBrowser;
     private readonly IFileSystemLauncher _launcher;
     private readonly IScanCache _cache;
     private readonly ILocalizationService _localizationService;
@@ -130,27 +131,36 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     /// <summary>
     /// Parameterless constructor for XAML designer preview.
     /// </summary>
-    public MainViewModel() : this(
-        new ScanService(new Infrastructure.Scanning.FastParallelScanner(), new Infrastructure.Services.InMemoryScanCache()),
-        new Infrastructure.Services.WindowsDriveService(),
-        new Infrastructure.Services.ProcessFileSystemLauncher(),
-        new Infrastructure.Services.InMemoryScanCache(),
-        new Services.LocalizationService())
+    public MainViewModel() : this(CreateDesignerCache())
     {
     }
+
+    private MainViewModel(IScanCache sharedCache) : this(
+        new ScanService(new Infrastructure.Scanning.FastParallelScanner(), sharedCache),
+        new Infrastructure.Services.WindowsDriveService(),
+        new Infrastructure.Services.ProcessFileSystemLauncher(),
+        sharedCache,
+        new Services.LocalizationService(),
+        new Infrastructure.Services.FileSystemDirectoryBrowser())
+    {
+    }
+
+    private static IScanCache CreateDesignerCache() => new Infrastructure.Services.InMemoryScanCache();
 
     public MainViewModel(
         ScanService scanService,
         IDriveService driveService,
         IFileSystemLauncher launcher,
         IScanCache cache,
-        ILocalizationService localizationService)
+        ILocalizationService localizationService,
+        IDirectoryBrowser? directoryBrowser = null)
     {
         _scanService = scanService ?? throw new ArgumentNullException(nameof(scanService));
         _driveService = driveService ?? throw new ArgumentNullException(nameof(driveService));
         _launcher = launcher ?? throw new ArgumentNullException(nameof(launcher));
         _cache = cache ?? throw new ArgumentNullException(nameof(cache));
         _localizationService = localizationService ?? throw new ArgumentNullException(nameof(localizationService));
+        _directoryBrowser = directoryBrowser ?? new Infrastructure.Services.FileSystemDirectoryBrowser();
 
         _scanService.ScanCompleted += OnScanCompleted;
         _scanService.ProgressChanged += OnProgressChanged;
@@ -169,7 +179,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         foreach (var drive in _driveService.GetAvailableDrives())
         {
             Drives.Add(drive);
-            ExplorerRoots.Add(new ExplorerNodeViewModel(drive.RootPath, drive.Name, true, _cache));
+            ExplorerRoots.Add(new ExplorerNodeViewModel(drive.RootPath, drive.Name, true, _cache, _directoryBrowser));
         }
 
         if (Drives.Count > 0)
@@ -199,9 +209,6 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        CurrentPath = path;
-        UpdateCanGoUp();
-        SynchronizeTreeSelection(path);
         await _scanService.StartScanAsync(path, forceScan: false).ConfigureAwait(true);
     }
 
@@ -219,10 +226,10 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     {
         if (CanGoUp && !IsScanning)
         {
-            var parent = Directory.GetParent(CurrentPath);
-            if (parent is not null)
+            var parentPath = PathNormalizer.GetParentPath(CurrentPath);
+            if (!string.IsNullOrWhiteSpace(parentPath))
             {
-                await StartScanAsync(parent.FullName).ConfigureAwait(true);
+                await StartScanAsync(parentPath).ConfigureAwait(true);
             }
         }
     }
@@ -268,7 +275,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             UpdateCanGoUp();
             UpdateBarItems();
 
-            var parentDir = Directory.GetParent(item.Path)?.FullName;
+            var parentDir = PathNormalizer.GetParentPath(item.Path);
             if (!string.IsNullOrWhiteSpace(parentDir))
             {
                 SynchronizeTreeSelection(parentDir);
@@ -378,7 +385,8 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             CurrentScanningPath = progress.CurrentPath;
             var foldersLabel = _localizationService.GetString("Label.Folders").ToLowerInvariant();
             var filesLabel = _localizationService.GetString("Label.Files").ToLowerInvariant();
-            StatusText = $"{_localizationService.GetString("Status.Scanning")} {progress.FoldersScanned:N0} {foldersLabel}, {progress.FilesScanned:N0} {filesLabel} ({ByteSizeFormatter.Format(progress.BytesScanned)})";
+            var scanningLabel = _localizationService.GetString("Status.Scanning").TrimEnd();
+            StatusText = $"{scanningLabel} {progress.FoldersScanned:N0} {foldersLabel}, {progress.FilesScanned:N0} {filesLabel} ({ByteSizeFormatter.Format(progress.BytesScanned)})";
         });
     }
 
@@ -389,6 +397,11 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             if (!IsScanning)
             {
                 StatusText = _localizationService.GetString("Status.Ready");
+            }
+
+            foreach (var item in BarItems)
+            {
+                item.RefreshLocalization();
             }
         });
     }
@@ -494,45 +507,10 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
         }
     }
 
-    private static string NormalizePath(string path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return string.Empty;
-        }
+    private static string NormalizePath(string path) => PathNormalizer.NormalizeOrFallback(path);
 
-        var trimmed = path.Trim();
-        if (trimmed.Length == 2 && trimmed[1] == ':')
-        {
-            trimmed += Path.DirectorySeparatorChar;
-        }
-
-        var fullPath = Path.GetFullPath(trimmed);
-        var root = Path.GetPathRoot(fullPath);
-        if (string.Equals(fullPath, root, StringComparison.OrdinalIgnoreCase))
-        {
-            return fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        }
-
-        return fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-    }
-
-    private static bool IsSameOrAncestor(string candidateAncestor, string targetPath)
-    {
-        var normAncestor = NormalizePath(candidateAncestor);
-        var normTarget = NormalizePath(targetPath);
-
-        if (string.Equals(normAncestor, normTarget, StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        var prefix = normAncestor.EndsWith(Path.DirectorySeparatorChar)
-            ? normAncestor
-            : normAncestor + Path.DirectorySeparatorChar;
-
-        return normTarget.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
-    }
+    private static bool IsSameOrAncestor(string candidateAncestor, string targetPath) =>
+        PathNormalizer.IsSameOrAncestor(candidateAncestor, targetPath);
 
     private static ExplorerNodeViewModel? FindAndSelectNode(ExplorerNodeViewModel current, string normalizedTarget)
     {
@@ -563,14 +541,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
 
     private void UpdateCanGoUp()
     {
-        if (string.IsNullOrWhiteSpace(CurrentPath))
-        {
-            CanGoUp = false;
-            return;
-        }
-
-        var parent = Directory.GetParent(CurrentPath);
-        CanGoUp = parent is not null;
+        CanGoUp = PathNormalizer.GetParentPath(CurrentPath) is not null;
     }
 
     private void UpdateBarItems()
@@ -588,7 +559,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
 
         foreach (var child in sorted)
         {
-            BarItems.Add(new BarItemViewModel(child, CurrentRoot.Size, maxSize));
+            BarItems.Add(new BarItemViewModel(child, CurrentRoot.Size, maxSize, _localizationService));
         }
 
         OnPropertyChanged(nameof(ShowEmptyFolderMessage));

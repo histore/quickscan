@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -28,7 +29,7 @@ public partial class MainWindow : Window
 
     private async Task<string?> PickFolderAsync()
     {
-        string title = "Select Drive or Folder to Scan";
+        var title = string.Empty;
         if (Avalonia.Application.Current is { } app && app.TryGetResource("Dialog.Picker.Title", null, out var val) && val is string str)
         {
             title = str;
@@ -66,7 +67,7 @@ public partial class MainWindow : Window
         {
             if (vm.CanGoUp)
             {
-                _ = vm.GoUpAsync();
+                FireAndForget(vm.GoUpAsync());
                 e.Handled = true;
             }
         }
@@ -80,12 +81,12 @@ public partial class MainWindow : Window
             }
             else if (BarListBox.SelectedItem is BarItemViewModel barItem)
             {
-                _ = vm.NavigateToItemAsync(barItem);
+                FireAndForget(vm.NavigateToItemAsync(barItem));
                 e.Handled = true;
             }
             else if (vm.SelectedNode is not null && !string.IsNullOrWhiteSpace(vm.SelectedNode.Path))
             {
-                _ = vm.StartScanAsync(vm.SelectedNode.Path);
+                FireAndForget(vm.StartScanAsync(vm.SelectedNode.Path));
                 e.Handled = true;
             }
         }
@@ -96,7 +97,7 @@ public partial class MainWindow : Window
         // Single tap / click navigates into directory or opens file details
         if (sender is Control control && control.DataContext is BarItemViewModel item && DataContext is MainViewModel vm)
         {
-            _ = vm.NavigateToItemAsync(item);
+            FireAndForget(vm.NavigateToItemAsync(item));
             e.Handled = true;
         }
     }
@@ -107,7 +108,7 @@ public partial class MainWindow : Window
         {
             if (e.AddedItems.Count > 0 && e.AddedItems[0] is ExplorerNodeViewModel node && !string.IsNullOrWhiteSpace(node.Path))
             {
-                _ = vm.StartScanAsync(node.Path);
+                FireAndForget(vm.StartScanAsync(node.Path));
             }
         }
     }
@@ -119,9 +120,16 @@ public partial class MainWindow : Window
         {
             if (vm.SelectedNode == node && !string.IsNullOrWhiteSpace(node.Path))
             {
-                _ = vm.StartScanAsync(node.Path);
+                FireAndForget(vm.StartScanAsync(node.Path));
                 e.Handled = true;
             }
         }
+    }
+
+    private static void FireAndForget(Task task)
+    {
+        _ = task.ContinueWith(
+            t => Trace.WriteLine($"Unhandled UI command error: {t.Exception?.GetBaseException().Message}"),
+            TaskContinuationOptions.OnlyOnFaulted);
     }
 }

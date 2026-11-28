@@ -1,6 +1,7 @@
 using System;
 using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
+using QuickScan.Application.Contracts;
 using QuickScan.Domain.Models;
 
 namespace QuickScan.UI.ViewModels;
@@ -10,10 +11,13 @@ namespace QuickScan.UI.ViewModels;
 /// </summary>
 public sealed partial class BarItemViewModel : ObservableObject
 {
-    private static readonly IBrush FolderBrush = new SolidColorBrush(Color.FromArgb(200, 0, 150, 255));
-    private static readonly IBrush FileBrush = new SolidColorBrush(Color.FromArgb(200, 0, 230, 118));
-    private static readonly IBrush FolderBorderBrush = new SolidColorBrush(Color.FromArgb(255, 0, 150, 255));
-    private static readonly IBrush FileBorderBrush = new SolidColorBrush(Color.FromArgb(255, 0, 230, 118));
+    // Color-coded brushes matching REQ-QS-013 (#89b4fa for directories, #a6e3a1 for files)
+    private static readonly IBrush FolderBrush = new SolidColorBrush(Color.FromArgb(200, 137, 180, 250));
+    private static readonly IBrush FileBrush = new SolidColorBrush(Color.FromArgb(200, 166, 227, 161));
+    private static readonly IBrush FolderBorderBrush = new SolidColorBrush(Color.FromArgb(255, 137, 180, 250));
+    private static readonly IBrush FileBorderBrush = new SolidColorBrush(Color.FromArgb(255, 166, 227, 161));
+
+    private readonly ILocalizationService? _localizationService;
 
     public FsEntry Model { get; }
 
@@ -24,6 +28,7 @@ public sealed partial class BarItemViewModel : ObservableObject
     public bool IsDirectory => Model.IsDirectory;
     public long FileCount => Model.FileCount;
     public long DirectoryCount => Model.DirectoryCount;
+    public long TotalItemCount => Model.FileCount + Model.DirectoryCount;
 
     public string Icon => IsDirectory ? "📁" : "📄";
 
@@ -42,16 +47,9 @@ public sealed partial class BarItemViewModel : ObservableObject
     {
         get
         {
-            string sizeLabel = "Size";
-            string foldersLabel = "Folders";
-            string filesLabel = "Files";
-
-            if (Avalonia.Application.Current is { } app)
-            {
-                if (app.TryGetResource("Header.Size", null, out var s) && s is string sizeStr) sizeLabel = sizeStr;
-                if (app.TryGetResource("Label.Folders", null, out var fo) && fo is string foStr) foldersLabel = foStr;
-                if (app.TryGetResource("Label.Files", null, out var fi) && fi is string fiStr) filesLabel = fiStr;
-            }
+            var sizeLabel = GetLocalizedLabel("Header.Size");
+            var foldersLabel = GetLocalizedLabel("Label.Folders");
+            var filesLabel = GetLocalizedLabel("Label.Files");
 
             return IsDirectory
                 ? $"{Name}\n{sizeLabel}: {FormattedSize}\n{foldersLabel}: {DirectoryCount:N0}\n{filesLabel}: {FileCount:N0}"
@@ -59,9 +57,14 @@ public sealed partial class BarItemViewModel : ObservableObject
         }
     }
 
-    public BarItemViewModel(FsEntry model, long parentSize, long maxSizeInView)
+    public BarItemViewModel(
+        FsEntry model,
+        long parentSize,
+        long maxSizeInView,
+        ILocalizationService? localizationService = null)
     {
-        Model = model;
+        Model = model ?? throw new ArgumentNullException(nameof(model));
+        _localizationService = localizationService;
 
         Percentage = parentSize > 0
             ? Math.Clamp((double)model.Size / parentSize, 0.0, 1.0)
@@ -70,5 +73,30 @@ public sealed partial class BarItemViewModel : ObservableObject
         BarWidthPercentage = maxSizeInView > 0
             ? Math.Max(1.0, Math.Clamp((double)model.Size / maxSizeInView * 100.0, 0.0, 100.0))
             : 0.0;
+    }
+
+    /// <summary>
+    /// Notifies the UI that localized properties (such as tooltips) should be re-evaluated.
+    /// </summary>
+    public void RefreshLocalization()
+    {
+        OnPropertyChanged(nameof(TooltipDetails));
+    }
+
+    private string GetLocalizedLabel(string key)
+    {
+        if (_localizationService is not null)
+        {
+            return _localizationService.GetString(key);
+        }
+
+        if (Avalonia.Application.Current is { } app &&
+            app.TryGetResource(key, null, out var val) &&
+            val is string str)
+        {
+            return str;
+        }
+
+        return key;
     }
 }

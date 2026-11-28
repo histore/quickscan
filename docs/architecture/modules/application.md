@@ -1,7 +1,7 @@
 # Application Module (`QuickScan.Application`)
 
 ## Purpose & Scope
-The **Application Layer** orchestrates system use cases and defines abstract service contracts. It bridges the pure business models of [`QuickScan.Domain`](domain.md) with external infrastructure and presentation layers, ensuring the core application logic remains testable with mocks or in-memory stubs.
+The **Application Layer** orchestrates system use cases and defines abstract service contracts. It bridges the pure business models of [`QuickScan.Domain`](domain.md) with external infrastructure and presentation layers, ensuring core application logic remains testable with fakes or in-memory stubs.
 
 ---
 
@@ -11,6 +11,7 @@ The **Application Layer** orchestrates system use cases and defines abstract ser
 QuickScan.Application/
 ├── Contracts/
 │   ├── DriveItem.cs
+│   ├── IDirectoryBrowser.cs
 │   ├── IDriveService.cs
 │   ├── IFileSystemLauncher.cs
 │   ├── ILocalizationService.cs
@@ -26,60 +27,63 @@ QuickScan.Application/
 
 ### 1. Service Contracts (`Contracts/`)
 - **[`IScanEngine`](../../../src/QuickScan.Application/Contracts/IScanEngine.cs)**:
-  Defines the asynchronous interface for recursive directory scanning:
   ```csharp
-  Task<FsEntry> ScanAsync(string rootPath, IProgress<ScanProgress>? progress, CancellationToken cancellationToken);
+  Task<FsEntry?> ScanDirectoryAsync(string path, IProgress<ScanProgress>? progress = null, CancellationToken cancellationToken = default);
   ```
 - **[`IScanCache`](../../../src/QuickScan.Application/Contracts/IScanCache.cs)**:
-  Abstraction for caching scanned directory trees to enable instantaneous navigation without rescanning:
   ```csharp
   bool TryGet(string path, out FsEntry? entry);
-  void Set(string path, FsEntry entry);
+  void Set(FsEntry rootEntry);
+  void Invalidate(string path);
   void Clear();
   ```
 - **[`IDriveService`](../../../src/QuickScan.Application/Contracts/IDriveService.cs)**:
-  Retrieves storage volume information across supported operating systems:
   ```csharp
-  Task<IReadOnlyList<DriveItem>> GetDrivesAsync(CancellationToken cancellationToken);
+  IReadOnlyList<DriveItem> GetAvailableDrives();
+  ```
+- **[`IDirectoryBrowser`](../../../src/QuickScan.Application/Contracts/IDirectoryBrowser.cs)**:
+  Lazily enumerates direct subdirectories without triggering a recursive scan:
+  ```csharp
+  IReadOnlyList<DirectoryNodeInfo> GetSubdirectories(string path);
   ```
 - **[`IFileSystemLauncher`](../../../src/QuickScan.Application/Contracts/IFileSystemLauncher.cs)**:
-  Abstracts operating system file manager interactions (opening files or revealing paths in Windows Explorer / Finder / file managers):
   ```csharp
-  Task OpenPathAsync(string path);
-  Task OpenInFileManagerAsync(string path);
+  void OpenInFileManager(string path);
+  void OpenFile(string filePath);
   ```
 - **[`ILocalizationService`](../../../src/QuickScan.Application/Contracts/ILocalizationService.cs)**:
-  Provides dynamic runtime language switching and notification:
   ```csharp
   string CurrentLanguage { get; }
   void SetLanguage(string languageCode);
-  event EventHandler? LanguageChanged;
+  string GetString(string key);
+  event Action? LanguageChanged;
   ```
 
 ### 2. Domain Data Transfer Records
 - **[`DriveItem`](../../../src/QuickScan.Application/Contracts/DriveItem.cs)**:
-  Record encapsulating volume metrics:
   ```csharp
   public sealed record DriveItem(
       string Name,
-      string VolumeLabel,
-      string RootDirectory,
-      long TotalSize,
-      long AvailableFreeSpace,
-      string DriveType
-  );
+      string RootPath,
+      long TotalSizeBytes,
+      long FreeSizeBytes,
+      string Format);
+  ```
+- **[`DirectoryNodeInfo`](../../../src/QuickScan.Application/Contracts/IDirectoryBrowser.cs)**:
+  ```csharp
+  public sealed record DirectoryNodeInfo(string Path, string Name);
   ```
 
 ### 3. Application Services (`Services/`)
-- **[`ScanService`](../../../src/QuickScan.Application/Services/ScanService.cs)**:
-  Coordinates the primary scanning workflow:
-  1. Checks [`IScanCache`](../../../src/QuickScan.Application/Contracts/IScanCache.cs) for an existing scan result matching the target path.
-  2. If absent, dispatches execution to [`IScanEngine`](../../../src/QuickScan.Application/Contracts/IScanEngine.cs) with progress aggregation.
-  3. Caches successful scan results.
-  4. Provides helper routines for parent navigation (`GoUpAsync`) and subtree resolution.
+- **[`ScanService`](../../../src/QuickScan.Application/Services/ScanService.cs)** (`IDisposable`):
+  Coordinates scanning, cancellation, caching, and upward navigation:
+  1. Normalizes target paths via `PathNormalizer.TryNormalize`.
+  2. Serves cached directory trees immediately when `forceScan == false`, cancelling any active scan under `_lock`.
+  3. Cancels superseded scans cleanly without premature `CancellationTokenSource` disposal (each scan's `finally` block owns disposal).
+  4. Publishes `ScanCompleted`, `ProgressChanged`, and `ScanningStateChanged` events.
 
 ---
 
 ## Architectural Invariants
-- **UI & Infrastructure Agnostic**: No references to Avalonia, Win32 P/Invoke, or filesystem concrete classes.
-- **Async/Await & Cancellation**: All long-running operations accept a `CancellationToken` to ensure responsive UI cancellation.
+- **UI & Infrastructure Agnostic**: Depends exclusively on `QuickScan.Domain`.
+- **Thread-Safe Cancellation Lifecycle**: Guarded state transitions prevent double-disposal and stale scan overwrites.

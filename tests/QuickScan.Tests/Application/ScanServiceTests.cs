@@ -146,6 +146,44 @@ public sealed class ScanServiceTests
         await scanTask;
     }
 
+    [Fact]
+    public async Task StartScanAsync_WhenForceScanTrue_BypassesCacheAndReScans()
+    {
+        // Arrange
+        var fakeEngine = new FakeScanEngine();
+        var cache = new InMemoryScanCache();
+        using var service = new ScanService(fakeEngine, cache);
+        var testPath = Path.GetTempPath().TrimEnd('\\');
+
+        await service.StartScanAsync(testPath);
+        Assert.Equal(1, fakeEngine.ScanCount);
+
+        // Act
+        await service.StartScanAsync(testPath, forceScan: true);
+
+        // Assert
+        Assert.Equal(2, fakeEngine.ScanCount);
+    }
+
+    [Fact]
+    public async Task StartScanAsync_WhenCalledRapidlyAndDisposed_DoesNotThrowObjectDisposedException()
+    {
+        // Arrange
+        var tcsFirst = new TaskCompletionSource<FsEntry?>();
+        var fakeEngine = new AsyncFakeScanEngine(tcsFirst);
+        var cache = new InMemoryScanCache();
+        var service = new ScanService(fakeEngine, cache);
+
+        // Act
+        var scanA = service.StartScanAsync("C:\\RapidA");
+        var scanB = service.StartScanAsync("C:\\RapidB");
+        service.Dispose();
+        await Task.WhenAll(scanA, scanB);
+
+        // Assert
+        Assert.False(service.IsScanning);
+    }
+
     private sealed class AsyncFakeScanEngine : IScanEngine
     {
         private readonly TaskCompletionSource<FsEntry?> _firstTcs;

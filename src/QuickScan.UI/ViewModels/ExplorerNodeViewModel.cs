@@ -1,10 +1,8 @@
 using System;
 using System.Collections.ObjectModel;
-using System.IO;
 using System.Linq;
 using CommunityToolkit.Mvvm.ComponentModel;
 using QuickScan.Application.Contracts;
-using QuickScan.Domain.Models;
 
 namespace QuickScan.UI.ViewModels;
 
@@ -14,6 +12,7 @@ namespace QuickScan.UI.ViewModels;
 public sealed partial class ExplorerNodeViewModel : ObservableObject
 {
     private readonly IScanCache _cache;
+    private readonly IDirectoryBrowser _directoryBrowser;
     private bool _isExpanded;
     private bool _isSelected;
     private bool _isLoaded;
@@ -44,7 +43,12 @@ public sealed partial class ExplorerNodeViewModel : ObservableObject
 
     public string Icon => IsDirectory ? "📁" : "📄";
 
-    public ExplorerNodeViewModel(string path, string name, bool isDirectory, IScanCache cache)
+    public ExplorerNodeViewModel(
+        string path,
+        string name,
+        bool isDirectory,
+        IScanCache cache,
+        IDirectoryBrowser? directoryBrowser = null)
     {
         Path = path ?? throw new ArgumentNullException(nameof(path));
         var trimmed = path.TrimEnd(System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar);
@@ -54,11 +58,12 @@ public sealed partial class ExplorerNodeViewModel : ObservableObject
             : (!string.IsNullOrWhiteSpace(fallbackFileName) ? fallbackFileName : path);
         IsDirectory = isDirectory;
         _cache = cache ?? throw new ArgumentNullException(nameof(cache));
+        _directoryBrowser = directoryBrowser ?? new Infrastructure.Services.FileSystemDirectoryBrowser();
 
         if (IsDirectory)
         {
             // Add a dummy child for expandable placeholder
-            Children.Add(new ExplorerNodeViewModel(System.IO.Path.Combine(path, "__dummy__"), string.Empty, false, cache));
+            Children.Add(new ExplorerNodeViewModel(System.IO.Path.Combine(path, "__dummy__"), string.Empty, false, cache, _directoryBrowser));
         }
     }
 
@@ -77,30 +82,15 @@ public sealed partial class ExplorerNodeViewModel : ObservableObject
         {
             foreach (var child in cached.Children.Where(c => c.IsDirectory))
             {
-                Children.Add(new ExplorerNodeViewModel(child.Path, child.Name, true, _cache));
+                Children.Add(new ExplorerNodeViewModel(child.Path, child.Name, true, _cache, _directoryBrowser));
             }
             return;
         }
 
-        // Live filesystem directory enumeration fallback
-        try
+        // Delegate filesystem directory enumeration through the Application contract
+        foreach (var subDir in _directoryBrowser.GetSubdirectories(Path))
         {
-            var dirInfo = new DirectoryInfo(Path);
-            var enumOptions = new EnumerationOptions
-            {
-                IgnoreInaccessible = true,
-                ReturnSpecialDirectories = false,
-                AttributesToSkip = FileAttributes.ReparsePoint
-            };
-
-            foreach (var subDir in dirInfo.EnumerateDirectories("*", enumOptions).OrderBy(d => d.Name))
-            {
-                Children.Add(new ExplorerNodeViewModel(subDir.FullName, subDir.Name, true, _cache));
-            }
-        }
-        catch
-        {
-            // Access denied or not readable
+            Children.Add(new ExplorerNodeViewModel(subDir.Path, subDir.Name, true, _cache, _directoryBrowser));
         }
     }
 }

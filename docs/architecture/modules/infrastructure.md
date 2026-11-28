@@ -1,7 +1,7 @@
 # Infrastructure Module (`QuickScan.Infrastructure`)
 
 ## Purpose & Scope
-The **Infrastructure Layer** provides concrete implementations of the contracts defined in [`QuickScan.Application`](application.md). It encapsulates all direct interactions with external systems: physical file system traversal, storage drive detection, caching mechanisms, and process execution.
+The **Infrastructure Layer** provides concrete implementations of the contracts defined in [`QuickScan.Application`](application.md). It encapsulates all direct interactions with external systems: physical file system traversal, lazy directory browsing, storage drive detection, bounded in-memory caching, and hardened OS process execution.
 
 ---
 
@@ -12,6 +12,7 @@ QuickScan.Infrastructure/
 ├── Scanning/
 │   └── FastParallelScanner.cs
 └── Services/
+    ├── FileSystemDirectoryBrowser.cs
     ├── InMemoryScanCache.cs
     ├── ProcessFileSystemLauncher.cs
     └── WindowsDriveService.cs
@@ -24,32 +25,30 @@ QuickScan.Infrastructure/
 ### 1. [`FastParallelScanner`](../../../src/QuickScan.Infrastructure/Scanning/FastParallelScanner.cs)
 High-throughput recursive directory scanner implementing [`IScanEngine`](../../../src/QuickScan.Application/Contracts/IScanEngine.cs).
 - **Concurrency Model**:
-  - Leverages bounded multi-core parallelism using `Parallel.ForEach` across top-level subdirectories.
-  - Recursively processes nested folder hierarchies with minimal allocation overhead.
+  - Uses bounded `Parallel.ForEach` (`MaxDegreeOfParallelism = Math.Max(2, Environment.ProcessorCount)`) on upper directory levels (`MaxParallelDepth = 2`) and sequential recursion deeper down to prevent ThreadPool oversubscription.
 - **Throttled Progress Reporting**:
-  - Dispatches progress notifications through `IProgress<ScanProgress>` at controlled intervals (every 250 processed folders or ~60ms) to prevent message queue saturation on the UI thread.
-- **Cycle & Loop Avoidance**:
-  - Inspects file and directory attributes for `FileAttributes.ReparsePoint` to detect NTFS junctions and symbolic links, avoiding infinite recursion and redundant scans.
-- **Fault Tolerance**:
-  - Gracefully catches and recovers from `UnauthorizedAccessException`, `DirectoryNotFoundException`, and `PathTooLongException` without aborting the overall scan.
+  - Uses atomic `Interlocked.CompareExchange` to throttle progress reports to every 250 folders or 60 ms without burst flooding.
+- **Cycle & Fault Resilience**:
+  - Skips `FileAttributes.ReparsePoint` (NTFS junctions / symlinks) and recovers gracefully from `UnauthorizedAccessException`, `DirectoryNotFoundException`, `IOException`, and `SecurityException`.
 
 ### 2. [`InMemoryScanCache`](../../../src/QuickScan.Infrastructure/Services/InMemoryScanCache.cs)
-Thread-safe caching implementation of [`IScanCache`](../../../src/QuickScan.Application/Contracts/IScanCache.cs).
-- Backed by `ConcurrentDictionary<string, FsEntry>` using `StringComparer.OrdinalIgnoreCase`.
-- Provides lock-free lookups and insertions for instantaneous directory tree navigation.
+Thread-safe, bounded directory-tree cache implementing [`IScanCache`](../../../src/QuickScan.Application/Contracts/IScanCache.cs).
+- Backed by `ConcurrentDictionary<string, FsEntry>` with `StringComparer.OrdinalIgnoreCase` and canonical `PathNormalizer` keys.
+- Enforces a configurable capacity bound (`DefaultMaxEntries = 50_000`) via breadth-first directory caching and automatically purges stale descendants on refresh (`Set`) or explicit `Invalidate`.
 
-### 3. [`WindowsDriveService`](../../../src/QuickScan.Infrastructure/Services/WindowsDriveService.cs)
-Drive detection service implementing [`IDriveService`](../../../src/QuickScan.Application/Contracts/IDriveService.cs).
-- Queries `System.IO.DriveInfo.GetDrives()`.
-- Filters for ready drives (`IsReady == true`) and transforms drive metadata into immutable [`DriveItem`](../../../src/QuickScan.Application/Contracts/DriveItem.cs) records.
+### 3. [`FileSystemDirectoryBrowser`](../../../src/QuickScan.Infrastructure/Services/FileSystemDirectoryBrowser.cs)
+Implements [`IDirectoryBrowser`](../../../src/QuickScan.Application/Contracts/IDirectoryBrowser.cs) for lazy sidebar expansion, skipping reparse points and inaccessible directories.
 
-### 4. [`ProcessFileSystemLauncher`](../../../src/QuickScan.Infrastructure/Services/ProcessFileSystemLauncher.cs)
-OS launcher implementing [`IFileSystemLauncher`](../../../src/QuickScan.Application/Contracts/IFileSystemLauncher.cs).
-- Interacts with the host environment using `Process.Start` with `ProcessStartInfo.UseShellExecute = true`.
-- On Windows, uses `explorer.exe /select,"<path>"` to highlight files in Windows Explorer or open folder paths directly.
+### 4. [`WindowsDriveService`](../../../src/QuickScan.Infrastructure/Services/WindowsDriveService.cs)
+Implements [`IDriveService`](../../../src/QuickScan.Application/Contracts/IDriveService.cs) via `DriveInfo.GetDrives()`, returning ready volumes with full metrics as well as unready volumes with zeroed capacity fallbacks.
+
+### 5. [`ProcessFileSystemLauncher`](../../../src/QuickScan.Infrastructure/Services/ProcessFileSystemLauncher.cs)
+Implements [`IFileSystemLauncher`](../../../src/QuickScan.Application/Contracts/IFileSystemLauncher.cs):
+- Normalizes and validates paths before launching.
+- Uses `UseShellExecute = false` with discrete `ArgumentList` entries across Windows (`explorer.exe /select, <path>`), macOS (`open -R <path>`), and Linux (`xdg-open <dir>`) to prevent shell/argument injection and ensure files are revealed in the file manager rather than executed.
 
 ---
 
 ## Architectural Invariants
-- **Platform Separation**: Platform-specific logic is isolated behind contracts.
-- **Thread Safety**: Scanner and cache implementations are fully thread-safe and safe for concurrent invocations.
+- **Platform Separation**: All OS/filesystem logic is isolated behind Application contracts.
+- **Thread Safety**: Scanner and cache implementations are safe for concurrent access.
