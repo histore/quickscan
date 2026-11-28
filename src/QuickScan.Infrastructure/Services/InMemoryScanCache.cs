@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using QuickScan.Application.Contracts;
+using QuickScan.Domain.Common;
 using QuickScan.Domain.Models;
 
 namespace QuickScan.Infrastructure.Services;
@@ -188,31 +189,6 @@ public sealed class InMemoryScanCache : IScanCache
 
     private static string NormalizeKey(string path)
     {
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return string.Empty;
-        }
-
-        try
-        {
-            var trimmed = path.Trim();
-            if (trimmed.Length == 2 && trimmed[1] == ':')
-            {
-                trimmed += Path.DirectorySeparatorChar;
-            }
-
-            var fullPath = Path.GetFullPath(trimmed);
-            var root = Path.GetPathRoot(fullPath);
-            if (string.Equals(fullPath, root, StringComparison.OrdinalIgnoreCase))
-            {
-                return fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            }
-
-            return fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        }
-        catch
-        {
-            return path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        }
+        return PathNormalizer.NormalizeOrFallback(path);
     }
 }

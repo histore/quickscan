@@ -15,7 +15,7 @@ namespace QuickScan.UI;
 
 public partial class App : Avalonia.Application
 {
-    private IServiceProvider? _services;
+    private ServiceProvider? _services;
 
     public override void Initialize()
     {
@@ -35,6 +35,7 @@ public partial class App : Avalonia.Application
             {
                 DataContext = mainVm
             };
+            desktop.Exit += (_, _) => _services?.Dispose();
         }
 
         base.OnFrameworkInitializationCompleted();
@@ -46,6 +47,7 @@ public partial class App : Avalonia.Application
         services.AddSingleton<IScanEngine, FastParallelScanner>();
         services.AddSingleton<IScanCache, InMemoryScanCache>();
         services.AddSingleton<IDriveService, WindowsDriveService>();
+        services.AddSingleton<IDirectoryBrowser, FileSystemDirectoryBrowser>();
         services.AddSingleton<IFileSystemLauncher, ProcessFileSystemLauncher>();
         services.AddSingleton<ILocalizationService, LocalizationService>();
 

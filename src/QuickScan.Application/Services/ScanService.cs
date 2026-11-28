@@ -3,6 +3,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using QuickScan.Application.Contracts;
+using QuickScan.Domain.Common;
 using QuickScan.Domain.Models;
 
 namespace QuickScan.Application.Services;
@@ -62,31 +63,9 @@ public sealed class ScanService : IDisposable
     /// </summary>
     public async Task StartScanAsync(string path, bool forceScan = false)
     {
-        if (string.IsNullOrWhiteSpace(path))
+        if (!PathNormalizer.TryNormalize(path, out var normalizedPath))
         {
             return;
-        }
-
-        var trimmed = path.Trim();
-        if (trimmed.Length == 2 && trimmed[1] == ':')
-        {
-            trimmed += Path.DirectorySeparatorChar;
-        }
-
-        string normalizedPath;
-        try
-        {
-            normalizedPath = Path.GetFullPath(trimmed);
-        }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
-        {
-            return;
-        }
-
-        var root = Path.GetPathRoot(normalizedPath);
-        if (!string.Equals(normalizedPath, root, StringComparison.OrdinalIgnoreCase))
-        {
-            normalizedPath = normalizedPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         }
 
         if (!forceScan && _scanCache.TryGet(normalizedPath, out var cachedEntry) && cachedEntry is not null)
