@@ -209,9 +209,6 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        CurrentPath = path;
-        UpdateCanGoUp();
-        SynchronizeTreeSelection(path);
         await _scanService.StartScanAsync(path, forceScan: false).ConfigureAwait(true);
     }
 
@@ -229,10 +226,10 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
     {
         if (CanGoUp && !IsScanning)
         {
-            var parent = Directory.GetParent(CurrentPath);
-            if (parent is not null)
+            var parentPath = PathNormalizer.GetParentPath(CurrentPath);
+            if (!string.IsNullOrWhiteSpace(parentPath))
             {
-                await StartScanAsync(parent.FullName).ConfigureAwait(true);
+                await StartScanAsync(parentPath).ConfigureAwait(true);
             }
         }
     }
@@ -278,7 +275,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             UpdateCanGoUp();
             UpdateBarItems();
 
-            var parentDir = Directory.GetParent(item.Path)?.FullName;
+            var parentDir = PathNormalizer.GetParentPath(item.Path);
             if (!string.IsNullOrWhiteSpace(parentDir))
             {
                 SynchronizeTreeSelection(parentDir);
@@ -399,6 +396,11 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
             if (!IsScanning)
             {
                 StatusText = _localizationService.GetString("Status.Ready");
+            }
+
+            foreach (var item in BarItems)
+            {
+                item.RefreshLocalization();
             }
         });
     }
@@ -538,14 +540,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
 
     private void UpdateCanGoUp()
     {
-        if (string.IsNullOrWhiteSpace(CurrentPath))
-        {
-            CanGoUp = false;
-            return;
-        }
-
-        var parent = Directory.GetParent(CurrentPath);
-        CanGoUp = parent is not null;
+        CanGoUp = PathNormalizer.GetParentPath(CurrentPath) is not null;
     }
 
     private void UpdateBarItems()
@@ -563,7 +558,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
 
         foreach (var child in sorted)
         {
-            BarItems.Add(new BarItemViewModel(child, CurrentRoot.Size, maxSize));
+            BarItems.Add(new BarItemViewModel(child, CurrentRoot.Size, maxSize, _localizationService));
         }
 
         OnPropertyChanged(nameof(ShowEmptyFolderMessage));

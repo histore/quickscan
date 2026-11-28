@@ -15,6 +15,7 @@ namespace QuickScan.Infrastructure.Scanning;
 /// </summary>
 public sealed class FastParallelScanner : IScanEngine
 {
+    private const int MaxParallelDepth = 2;
     private readonly int _maxDegreeOfParallelism;
 
     /// <summary>
@@ -51,8 +52,9 @@ public sealed class FastParallelScanner : IScanEngine
 
             var currentTicks = Environment.TickCount64;
             var folders = Interlocked.Read(ref state.FolderCounter);
-            // Report every 250 folders or every 60ms
-            if (force || isCompleted || folders % 250 == 0 || (currentTicks - Interlocked.Read(ref state.LastReportTicks) > 60))
+            var lastTicks = Interlocked.Read(ref state.LastReportTicks);
+            // Report every 250 folders or every 60ms using atomic CAS to prevent concurrent bursts
+            if (force || isCompleted)
             {
                 Interlocked.Exchange(ref state.LastReportTicks, currentTicks);
                 progress.Report(new ScanProgress(
@@ -63,6 +65,17 @@ public sealed class FastParallelScanner : IScanEngine
                     IsCompleted: isCompleted,
                     IsCancelled: false));
             }
+            else if ((folders % 250 == 0 || (currentTicks - lastTicks > 60)) &&
+                     Interlocked.CompareExchange(ref state.LastReportTicks, currentTicks, lastTicks) == lastTicks)
+            {
+                progress.Report(new ScanProgress(
+                    CurrentPath: currentPath,
+                    FoldersScanned: folders,
+                    FilesScanned: Interlocked.Read(ref state.FileCounter),
+                    BytesScanned: Interlocked.Read(ref state.ByteCounter),
+                    IsCompleted: false,
+                    IsCancelled: false));
+            }
         }
 
         try
@@ -71,6 +84,7 @@ public sealed class FastParallelScanner : IScanEngine
                 new DirectoryInfo(path),
                 state,
                 (p, f) => ReportProgress(p, f, false),
+                depth: 0,
                 cancellationToken), cancellationToken).ConfigureAwait(false);
 
             ReportProgress(path, force: true, isCompleted: true);
@@ -93,6 +107,7 @@ public sealed class FastParallelScanner : IScanEngine
         DirectoryInfo dirInfo,
         ScanState state,
         Action<string, bool> reportProgress,
+        int depth,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -186,33 +201,54 @@ public sealed class FastParallelScanner : IScanEngine
             // Access denied or unreadable, continue with collected subdirectories
         }
 
-        // Process subdirectories in parallel
+        // Process subdirectories in parallel on upper levels; recurse sequentially deeper down to avoid ThreadPool oversubscription
         if (subDirs.Count > 0)
         {
-            var scannedSubDirs = new ConcurrentBag<FsEntry>();
+            if (depth < MaxParallelDepth && subDirs.Count > 1)
+            {
+                var scannedSubDirs = new ConcurrentBag<FsEntry>();
 
-            Parallel.ForEach(
-                subDirs,
-                new ParallelOptions
-                {
-                    MaxDegreeOfParallelism = _maxDegreeOfParallelism,
-                    CancellationToken = cancellationToken
-                },
-                subDir =>
+                Parallel.ForEach(
+                    subDirs,
+                    new ParallelOptions
+                    {
+                        MaxDegreeOfParallelism = _maxDegreeOfParallelism,
+                        CancellationToken = cancellationToken
+                    },
+                    subDir =>
+                    {
+                        var result = ScanRecursive(
+                            subDir,
+                            state,
+                            reportProgress,
+                            depth + 1,
+                            cancellationToken);
+
+                        if (result is not null)
+                        {
+                            scannedSubDirs.Add(result);
+                        }
+                    });
+
+                children.AddRange(scannedSubDirs);
+            }
+            else
+            {
+                foreach (var subDir in subDirs)
                 {
                     var result = ScanRecursive(
                         subDir,
                         state,
                         reportProgress,
+                        depth + 1,
                         cancellationToken);
 
                     if (result is not null)
                     {
-                        scannedSubDirs.Add(result);
+                        children.Add(result);
                     }
-                });
-
-            children.AddRange(scannedSubDirs);
+                }
+            }
         }
 
         long totalSize = 0;
